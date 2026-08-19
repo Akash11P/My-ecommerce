@@ -1,33 +1,33 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
+import { FALLBACK_PRODUCTS, Product } from '../route';
 
-export interface Product {
-  id: string;
-  name: string;
-  description: string;
-  price: number;
-  image_url: string;
-  category: string;
-  slug: string;
-  stock?: number;
-}
+export type { Product };
 
 /**
- * Data-fetching function querying Supabase products table by slug.
+ * Data-fetching function querying Supabase products table by slug with fallback.
  */
 async function fetchProductBySlug(slug: string): Promise<Product | null> {
-  const { data, error } = await supabase
-    .from('products')
-    .select('*')
-    .eq('slug', slug)
-    .maybeSingle();
+  try {
+    const { data, error } = await supabase
+      .from('products')
+      .select('*')
+      .eq('slug', slug)
+      .maybeSingle();
 
-  if (error) {
-    console.error('Error fetching product by slug from Supabase:', error);
-    return null;
+    if (!error && data) {
+      return data as Product;
+    }
+  } catch (err) {
+    console.error('Error fetching product by slug from Supabase, using fallback:', err);
   }
 
-  return (data as Product) || null;
+  // Fallback lookup if Supabase table is empty or product not yet seeded in DB
+  const fallbackProduct = FALLBACK_PRODUCTS.find(
+    (p) => p.slug.toLowerCase() === slug.toLowerCase() || p.id === slug
+  );
+
+  return fallbackProduct || null;
 }
 
 export async function GET(
