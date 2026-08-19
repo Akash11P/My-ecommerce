@@ -55,11 +55,9 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         setCartItems(json.data || []);
       } else {
         console.error('Failed to fetch cart items:', json.error);
-        setCartItems([]);
       }
     } catch (err) {
       console.error('Error fetching cart:', err);
-      setCartItems([]);
     } finally {
       setIsLoading(false);
     }
@@ -72,7 +70,6 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       if (currentUser) {
         fetchCartItems(currentUser.uid);
       } else {
-        setCartItems([]);
         setIsLoading(false);
       }
     });
@@ -80,92 +77,128 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     return () => unsubscribe();
   }, [fetchCartItems]);
 
-  // Add to cart: calls POST /api/cart
-  const addToCart = async (productId: string, quantity: number = 1): Promise<boolean> => {
-    if (!user) {
-      alert('Please sign in to add items to your cart.');
-      return false;
-    }
-
+  // Helper to fetch product details if missing
+  const fetchProductDetails = async (productId: string): Promise<ProductData | undefined> => {
     try {
-      const res = await fetch('/api/cart', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          user_id: user.uid,
-          product_id: productId,
-          quantity,
-        }),
-      });
-
-      const json = await res.json();
-      if (res.ok && json.success) {
-        await fetchCartItems(user.uid);
-        setIsCartOpen(true);
-        return true;
-      } else {
-        alert(json.error || 'Failed to add item to cart');
-        return false;
-      }
-    } catch (err) {
-      console.error('Error adding to cart:', err);
-      alert('An error occurred while adding to cart');
-      return false;
+      const res = await fetch('/api/products');
+      const products: ProductData[] = await res.json();
+      return products.find((p) => p.id === productId || p.slug === productId);
+    } catch {
+      return undefined;
     }
   };
 
-  // Update quantity: calls PATCH /api/cart
-  const updateQuantity = async (itemId: string, quantity: number) => {
-    if (!user) return;
+  // Add to cart: works for BOTH signed in users (via DB API) AND guest users (via local state)
+  const addToCart = async (productId: string, quantity: number = 1): Promise<boolean> => {
+    if (user) {
+      try {
+        const res = await fetch('/api/cart', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            user_id: user.uid,
+            product_id: productId,
+            quantity,
+          }),
+        });
 
+        const json = await res.json();
+        if (res.ok && json.success) {
+          await fetchCartItems(user.uid);
+          setIsCartOpen(true);
+          return true;
+        } else {
+          alert(json.error || 'Failed to add item to cart');
+          return false;
+        }
+      } catch (err) {
+        console.error('Error adding to cart:', err);
+        return false;
+      }
+    } else {
+      // Guest cart logic (works immediately without requiring login)
+      try {
+        const productInfo = await fetchProductDetails(productId);
+        setCartItems((prev) => {
+          const existingIndex = prev.findIndex(
+            (item) => item.product_id === productId || item.products?.id === productId
+          );
+          if (existingIndex > -1) {
+            const updated = [...prev];
+            updated[existingIndex] = {
+              ...updated[existingIndex],
+              quantity: updated[existingIndex].quantity + quantity,
+            };
+            return updated;
+          } else {
+            const newItem: CartItem = {
+              id: `guest-${Date.now()}-${Math.random()}`,
+              user_id: 'guest',
+              product_id: productInfo?.id || productId,
+              quantity,
+              products: productInfo,
+            };
+            return [...prev, newItem];
+          }
+        });
+        setIsCartOpen(true);
+        return true;
+      } catch (err) {
+        console.error('Error adding guest item:', err);
+        return false;
+      }
+    }
+  };
+
+  // Update quantity
+  const updateQuantity = async (itemId: string, quantity: number) => {
     if (quantity <= 0) {
       await removeFromCart(itemId);
       return;
     }
 
-    // Optimistic UI update
+    // Update state
     setCartItems((prev) =>
       prev.map((item) => (item.id === itemId ? { ...item, quantity } : item))
     );
 
-    try {
-      const res = await fetch('/api/cart', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: itemId, quantity }),
-      });
+    if (user && !itemId.startsWith('guest-')) {
+      try {
+        const res = await fetch('/api/cart', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: itemId, quantity }),
+        });
 
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        console.error('Error updating quantity:', json.error);
+        const json = await res.json();
+        if (!res.ok || !json.success) {
+          await fetchCartItems(user.uid);
+        }
+      } catch (err) {
+        console.error('Error updating quantity:', err);
         await fetchCartItems(user.uid);
       }
-    } catch (err) {
-      console.error('Error updating quantity:', err);
-      await fetchCartItems(user.uid);
     }
   };
 
-  // Remove from cart: calls DELETE /api/cart
+  // Remove from cart
   const removeFromCart = async (itemId: string) => {
-    if (!user) return;
-
-    // Optimistic UI update
     setCartItems((prev) => prev.filter((item) => item.id !== itemId));
 
-    try {
-      const res = await fetch(`/api/cart?id=${encodeURIComponent(itemId)}`, {
-        method: 'DELETE',
-      });
+    if (user && !itemId.startsWith('guest-')) {
+      try {
+        const res = await fetch(`/api/cart?id=${encodeURIComponent(itemId)}`, {
+          method: 'DELETE',
+        });
 
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        console.error('Error removing item from cart:', json.error);
+        const json = await res.json();
+        if (!res.ok || !json.success) {
+          await fetchCartItems(user.uid);
+        }
+      } catch (err) {
+        console.error('Error removing item:', err);
         await fetchCartItems(user.uid);
       }
-    } catch (err) {
-      console.error('Error removing item:', err);
-      await fetchCartItems(user.uid);
     }
   };
 

@@ -23,7 +23,10 @@ export default function ProductCard({
       : price;
 
   return (
-    <div className="group flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-background shadow-sm transition-all duration-300 hover:shadow-md dark:border-slate-800">
+    <Link
+      href={`/products/${slug}`}
+      className="group flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-background shadow-sm transition-all duration-300 hover:shadow-md dark:border-slate-800 cursor-pointer block"
+    >
       {/* Product Image */}
       <div className="relative aspect-square w-full overflow-hidden bg-slate-100 dark:bg-slate-900">
         <Image
@@ -48,15 +51,12 @@ export default function ProductCard({
 
         {/* View Product CTA Button */}
         <div className="mt-4 pt-2">
-          <Link
-            href={`/products/${slug}`}
-            className="inline-flex w-full items-center justify-center rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-blue-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 transition-colors duration-200"
-          >
+          <span className="inline-flex w-full items-center justify-center rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm group-hover:bg-blue-700 transition-colors duration-200">
             View Product
-          </Link>
+          </span>
         </div>
       </div>
-    </div>
+    </Link>
   );
 }
 

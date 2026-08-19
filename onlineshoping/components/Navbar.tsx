@@ -23,8 +23,14 @@ export default function Navbar() {
   const signInWithGoogle = async () => {
     try {
       await signInWithPopup(auth, googleProvider);
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error signing in with Google:', error);
+      if (error?.code === 'auth/popup-blocked') {
+        const { signInWithRedirect } = await import('firebase/auth');
+        await signInWithRedirect(auth, googleProvider);
+      } else if (error?.code !== 'auth/popup-closed-by-user') {
+        alert(error?.message || 'Google sign-in failed. Please try again.');
+      }
     }
   };
 
