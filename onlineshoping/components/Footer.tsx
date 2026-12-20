@@ -5,7 +5,7 @@ export default function Footer() {
   const currentYear = new Date().getFullYear();
 
   return (
-    <footer className="w-full border-t border-slate-200 bg-background text-foreground dark:border-slate-800 mt-auto">
+    <footer className="w-full border-t border-border bg-background text-foreground mt-auto">
       <div className="container mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
         <div className="flex flex-col items-center justify-between gap-4 sm:flex-row">
           {/* Store Name & Logo */}
@@ -13,17 +13,24 @@ export default function Footer() {
             href="/"
             className="flex items-center gap-2 text-lg font-bold tracking-tight text-foreground hover:opacity-80 transition-opacity"
           >
-            <Store className="h-5 w-5 text-blue-600" />
+            <Store className="h-5 w-5 text-primary" />
             <span>Store</span>
           </Link>
 
-          {/* Copyright Line */}
-          <p className="text-center text-xs sm:text-sm text-foreground/60">
-            &copy; {currentYear} Store. All rights reserved.
-          </p>
+          {/* Copyright Line & Admin Link */}
+          <div className="flex items-center gap-4 text-xs sm:text-sm text-muted-foreground">
+            <p>&copy; {currentYear} Store. All rights reserved.</p>
+            <span className="text-border">|</span>
+            <Link
+              href="/admin"
+              className="hover:text-primary transition-colors flex items-center gap-1 font-medium"
+              title="Restricted Admin Panel"
+            >
+              <span>Admin Portal</span>
+            </Link>
+          </div>
         </div>
       </div>
     </footer>
   );
 }
-

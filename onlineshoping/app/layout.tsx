@@ -2,7 +2,11 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { CartProvider } from "@/contexts/CartContext";
+import { WishlistProvider } from "@/contexts/WishlistContext";
+import { PromoProvider } from "@/contexts/PromoContext";
+import { ThemeProvider } from "@/contexts/ThemeContext";
 import CartDrawer from "@/components/CartDrawer";
+import AiShoppingAssistant from "@/components/AiShoppingAssistant";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -13,8 +17,6 @@ const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
 });
-
-
 
 export const metadata: Metadata = {
   title: {
@@ -52,11 +54,18 @@ export default function RootLayout({
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">
-        <CartProvider>
-          {children}
-          <CartDrawer />
-        </CartProvider>
+      <body className="min-h-full flex flex-col bg-background text-foreground transition-colors duration-200">
+        <ThemeProvider>
+          <CartProvider>
+            <WishlistProvider>
+              <PromoProvider>
+                {children}
+                <CartDrawer />
+                <AiShoppingAssistant />
+              </PromoProvider>
+            </WishlistProvider>
+          </CartProvider>
+        </ThemeProvider>
       </body>
     </html>
   );

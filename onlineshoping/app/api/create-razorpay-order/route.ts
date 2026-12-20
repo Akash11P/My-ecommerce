@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import { razorpay } from '@/lib/razorpay';
+import { getFallbackOrderById, updateFallbackOrder } from '@/lib/orderStore';
 
 export async function POST(request: Request) {
   try {
@@ -14,15 +15,33 @@ export async function POST(request: Request) {
       );
     }
 
-    // 1. Fetch order's total_amount from Supabase
-    const { data: order, error: fetchError } = await supabase
-      .from('orders')
-      .select('id, total_amount, status')
-      .eq('id', order_id)
-      .maybeSingle();
+    // 1. Fetch order's total_amount from fallback store or Supabase
+    let order: { id: string; total_amount: number; status: string } | null = null;
+    const fallbackOrder = getFallbackOrderById(order_id);
 
-    if (fetchError || !order) {
-      console.error('Error fetching Supabase order:', fetchError);
+    if (fallbackOrder) {
+      order = {
+        id: fallbackOrder.id,
+        total_amount: fallbackOrder.total_amount,
+        status: fallbackOrder.status,
+      };
+    } else {
+      try {
+        const { data, error: fetchError } = await supabase
+          .from('orders')
+          .select('id, total_amount, status')
+          .eq('id', order_id)
+          .maybeSingle();
+
+        if (!fetchError && data) {
+          order = data;
+        }
+      } catch (err) {
+        console.warn('Supabase order lookup failed in create-razorpay-order:', err);
+      }
+    }
+
+    if (!order) {
       return NextResponse.json(
         { success: false, error: 'Order not found' },
         { status: 404 }
@@ -30,7 +49,7 @@ export async function POST(request: Request) {
     }
 
     // 2. Amount in paise (total_amount * 100)
-    const amountInPaise = Math.round(Number(order.total_amount) * 100);
+    const amountInPaise = Math.max(100, Math.round(Number(order.total_amount) * 100));
 
     // 3. Create a Razorpay Order
     const razorpayOrderOptions = {
@@ -51,18 +70,18 @@ export async function POST(request: Request) {
       );
     }
 
-    // 4. Save the Razorpay order id into razorpay_order_id on our Supabase order
-    const { error: updateError } = await supabase
-      .from('orders')
-      .update({ razorpay_order_id: razorpayOrder.id })
-      .eq('id', order.id);
+    // 4. Save the Razorpay order id
+    if (fallbackOrder) {
+      updateFallbackOrder(order.id, { razorpay_order_id: razorpayOrder.id });
+    } else {
+      const { error: updateError } = await supabase
+        .from('orders')
+        .update({ razorpay_order_id: razorpayOrder.id })
+        .eq('id', order.id);
 
-    if (updateError) {
-      console.error('Error saving razorpay_order_id to Supabase:', updateError);
-      return NextResponse.json(
-        { success: false, error: updateError.message },
-        { status: 500 }
-      );
+      if (updateError) {
+        console.warn('Error saving razorpay_order_id to Supabase:', updateError);
+      }
     }
 
     // 5. Return the Razorpay order id and amount to the frontend
@@ -76,10 +95,11 @@ export async function POST(request: Request) {
       },
       { status: 200 }
     );
-  } catch (error: any) {
+  } catch (error: unknown) {
+    const errObj = error as { message?: string };
     console.error('Error in create-razorpay-order API:', error);
     return NextResponse.json(
-      { success: false, error: error?.message || 'Failed to create Razorpay order' },
+      { success: false, error: errObj?.message || 'Failed to create Razorpay order' },
       { status: 500 }
     );
   }

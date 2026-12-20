@@ -3,6 +3,7 @@
 import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
+import { loadCatalogProducts } from '@/lib/catalogProducts';
 
 export interface ProductData {
   id: string;
@@ -30,14 +31,37 @@ interface CartContextType {
   isCartOpen: boolean;
   setIsCartOpen: (open: boolean) => void;
   user: User | null;
-  addToCart: (productId: string, quantity?: number) => Promise<boolean>;
+  addToCart: (productId: string, quantity?: number, openDrawer?: boolean) => Promise<boolean>;
   updateQuantity: (itemId: string, quantity: number) => Promise<void>;
   removeFromCart: (itemId: string) => Promise<void>;
+  clearCart: () => void;
   subtotal: number;
   itemCount: number;
 }
 
 const CartContext = createContext<CartContextType | undefined>(undefined);
+
+const LOCAL_STORAGE_KEY = 'ecom_guest_cart';
+
+const getLocalStorageCart = (): CartItem[] => {
+  try {
+    const stored = localStorage.getItem(LOCAL_STORAGE_KEY);
+    if (stored) {
+      return JSON.parse(stored);
+    }
+  } catch (err) {
+    console.error('Error reading localStorage cart:', err);
+  }
+  return [];
+};
+
+const saveLocalStorageCart = (items: CartItem[]) => {
+  try {
+    localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(items));
+  } catch (err) {
+    console.error('Error saving localStorage cart:', err);
+  }
+};
 
 export function CartProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -51,13 +75,17 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       setIsLoading(true);
       const res = await fetch(`/api/cart?user_id=${encodeURIComponent(userId)}`);
       const json = await res.json();
-      if (res.ok && json.success) {
-        setCartItems(json.data || []);
+      if (res.ok && json.success && Array.isArray(json.data)) {
+        setCartItems(json.data);
+        saveLocalStorageCart(json.data);
       } else {
-        console.error('Failed to fetch cart items:', json.error);
+        const local = getLocalStorageCart();
+        setCartItems(local);
       }
     } catch (err) {
-      console.error('Error fetching cart:', err);
+      console.warn('Error fetching cart from server, using local fallback:', err);
+      const local = getLocalStorageCart();
+      setCartItems(local);
     } finally {
       setIsLoading(false);
     }
@@ -70,6 +98,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       if (currentUser) {
         fetchCartItems(currentUser.uid);
       } else {
+        const local = getLocalStorageCart();
+        setCartItems(local);
         setIsLoading(false);
       }
     });
@@ -77,19 +107,68 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     return () => unsubscribe();
   }, [fetchCartItems]);
 
-  // Helper to fetch product details if missing
+  // Sync cart items with localStorage whenever cart state updates
+  useEffect(() => {
+    if (!isLoading) {
+      saveLocalStorageCart(cartItems);
+    }
+  }, [cartItems, isLoading]);
+
+  // Helper to fetch product details (including localStorage admin additions)
   const fetchProductDetails = async (productId: string): Promise<ProductData | undefined> => {
     try {
-      const res = await fetch('/api/products');
-      const products: ProductData[] = await res.json();
+      const products = await loadCatalogProducts();
       return products.find((p) => p.id === productId || p.slug === productId);
     } catch {
       return undefined;
     }
   };
 
-  // Add to cart: works for BOTH signed in users (via DB API) AND guest users (via local state)
-  const addToCart = async (productId: string, quantity: number = 1): Promise<boolean> => {
+  // Shared local cart addition for guest mode and localStorage-only items
+  const addLocalCartItem = async (
+    productId: string,
+    quantity: number,
+    openDrawer: boolean
+  ): Promise<boolean> => {
+    try {
+      const productInfo = await fetchProductDetails(productId);
+      setCartItems((prev) => {
+        const existingIndex = prev.findIndex(
+          (item) => item.product_id === productId || item.products?.id === productId
+        );
+        if (existingIndex > -1) {
+          const updated = [...prev];
+          updated[existingIndex] = {
+            ...updated[existingIndex],
+            quantity: updated[existingIndex].quantity + quantity,
+          };
+          return updated;
+        }
+        const newItem: CartItem = {
+          id: `guest-${Date.now()}-${Math.random()}`,
+          user_id: user?.uid || 'guest',
+          product_id: productInfo?.id || productId,
+          quantity,
+          products: productInfo,
+        };
+        return [...prev, newItem];
+      });
+      if (openDrawer) {
+        setIsCartOpen(true);
+      }
+      return true;
+    } catch (err) {
+      console.error('Error adding local cart item:', err);
+      return false;
+    }
+  };
+
+  // Add to cart: works for BOTH signed in users (via DB API) AND guest/local items
+  const addToCart = async (
+    productId: string,
+    quantity: number = 1,
+    openDrawer: boolean = true
+  ): Promise<boolean> => {
     if (user) {
       try {
         const res = await fetch('/api/cart', {
@@ -105,49 +184,20 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         const json = await res.json();
         if (res.ok && json.success) {
           await fetchCartItems(user.uid);
-          setIsCartOpen(true);
-          return true;
-        } else {
-          alert(json.error || 'Failed to add item to cart');
-          return false;
-        }
-      } catch (err) {
-        console.error('Error adding to cart:', err);
-        return false;
-      }
-    } else {
-      // Guest cart logic (works immediately without requiring login)
-      try {
-        const productInfo = await fetchProductDetails(productId);
-        setCartItems((prev) => {
-          const existingIndex = prev.findIndex(
-            (item) => item.product_id === productId || item.products?.id === productId
-          );
-          if (existingIndex > -1) {
-            const updated = [...prev];
-            updated[existingIndex] = {
-              ...updated[existingIndex],
-              quantity: updated[existingIndex].quantity + quantity,
-            };
-            return updated;
-          } else {
-            const newItem: CartItem = {
-              id: `guest-${Date.now()}-${Math.random()}`,
-              user_id: 'guest',
-              product_id: productInfo?.id || productId,
-              quantity,
-              products: productInfo,
-            };
-            return [...prev, newItem];
+          if (openDrawer) {
+            setIsCartOpen(true);
           }
-        });
-        setIsCartOpen(true);
-        return true;
+          return true;
+        }
+        // Fallback to local cart for localStorage-only admin items not in DB
+        return addLocalCartItem(productId, quantity, openDrawer);
       } catch (err) {
-        console.error('Error adding guest item:', err);
-        return false;
+        console.error('Error adding to cart, using local fallback:', err);
+        return addLocalCartItem(productId, quantity, openDrawer);
       }
     }
+
+    return addLocalCartItem(productId, quantity, openDrawer);
   };
 
   // Update quantity
@@ -202,6 +252,11 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const clearCart = useCallback(() => {
+    setCartItems([]);
+    saveLocalStorageCart([]);
+  }, []);
+
   const subtotal = useMemo(() => {
     return cartItems.reduce((acc, item) => {
       const price = item.products?.price || 0;
@@ -224,6 +279,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         addToCart,
         updateQuantity,
         removeFromCart,
+        clearCart,
         subtotal,
         itemCount,
       }}
